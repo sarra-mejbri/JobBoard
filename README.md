@@ -21,14 +21,14 @@ Tous les microservices s'enregistrent auprès d'un même serveur Eureka et se re
 
 ## 2. Travail réalisé
 
-### Atelier 1 – Eureka
+### Atelier  – Eureka
 - **Serveur Eureka** (`eureka-server`) : dépendance `spring-cloud-starter-netflix-eureka-server`, `@EnableEurekaServer`, port 8761, `register-with-eureka=false` et `fetch-registry=false`.
 - **Candidat, Job, Candidature** : dépendance `spring-cloud-starter-netflix-eureka-client`, `@EnableDiscoveryClient`, `defaultZone=http://localhost:8761/eureka`, `prefer-ip-address=true`, `instance-id=${spring.application.name}:${server.port}` (une instance par port).
 - **Meeting (Node.js)** : `eureka-js-client`, enregistrement sous le nom `MEETING`, port lu dans la variable `PORT`, désinscription à l'arrêt (Ctrl+C).
 - **Notification (Python)** : `py-eureka-client`, enregistrement sous le nom `NOTIFICATION` au démarrage (lifespan FastAPI), arrêt du client à la fermeture, port lu dans la variable `PORT`.
 - **Plusieurs instances** : MEETING (8083, 8093) et NOTIFICATION (8084, 8094).
 
-### Atelier 2 – Actuator
+### Atelier  – Actuator
 - **Candidat, Job, Candidature** : `spring-boot-starter-actuator`, endpoints exposés `health,info,metrics,loggers`, `show-details=always`, `info.app.*`.
 - **Santé publiée dans Eureka** : `eureka.client.healthcheck.enabled=true`. Quand la base MySQL est arrêtée, JOB passe DOWN dans le dashboard.
 - **HealthIndicator personnalisé** (`CandidatHealthIndicator`) : composant `candidat` dans `/actuator/health` avec le nombre de candidats et d'adresses.
@@ -111,3 +111,65 @@ Changer le niveau des logs sans redémarrer :
 ```bash
 curl -X POST http://localhost:8081/actuator/loggers/com.awd.candidat -H "Content-Type: application/json" -d '{"configuredLevel":"DEBUG"}'
 ```
+---
+
+## Atelier  – API Gateway (`ApiGatew`, port 9000)
+
+Méthode utilisée : **classe de configuration** (`RouteLocator` dans `ApiGatewApplication`).
+
+| Route | Prédicat | Filtre | Destination |
+|---|---|---|---|
+| Candidat | `/candidat/**` | `stripPrefix(1)` | `lb://candidat` |
+| Job | `/jobs/**` | `stripPrefix(1)` | `lb://job` |
+
+`stripPrefix(1)` retire le premier segment : `/candidat/api/candidates` arrive chez Candidat comme `/api/candidates`.
+Le port 9000 remplace le 8085 de l'énoncé, déjà utilisé par le microservice Candidature.
+
+### Question 2.b – Algorithme par défaut
+Avec 2 instances de Candidat (8081 et 8091), les logs `LoadBalancerClientFilter url chosen` montrent les instances
+choisies à tour de rôle (8081, 8091, 8081…). L'algorithme par défaut est **Round Robin** (`RoundRobinLoadBalancer`).
+
+### Question 3 – Autres algorithmes et Random sur Candidat
+Autres stratégies : Round Robin (défaut), **Random**, Weighted, Zone preference, Health-check, Same instance / sticky session,
+et historiquement (Netflix Ribbon) Weighted Response Time et Zone Avoidance.
+
+Random est appliqué **uniquement** à Candidat : `CandidatLoadBalancerConfig` crée un `RandomLoadBalancer` (sans `@Configuration`)
+et `LoadBalancerConfiguration` le rattache au seul service `candidat` avec `@LoadBalancerClient(name = "candidat", ...)`.
+Les logs de `/candidat/**` montrent un ordre irrégulier, ceux de `/jobs/**` restent alternés.
+
+### Partie 4 – Documentation et tests
+- Swagger unifié : http://localhost:9000/swagger-ui.html (Candidat et Job)
+- Collection Postman : `ApiGatew/Atelier_API_Gateway.postman_collection.json`
+
+### Lancement
+Eureka (8761) → Candidat (8081, puis 2e instance `-Dserver.port=8091`) → Job (8082) → ApiGatew (9000).
+
+---
+
+## Atelier – Communication entre microservices avec OpenFeign (Candidat → Job)
+
+Communication **synchrone** : Candidat appelle l'API REST de Job et attend la réponse,
+comme s'il s'agissait d'une méthode Java locale.
+
+| Élément | Fichier (microservice Candidat) |
+|---|---|
+| Dépendance `spring-cloud-starter-openfeign` | `pom.xml` |
+| Activation des clients Feign : `@EnableFeignClients` | `CandidatApplication.java` |
+| DTO de transfert (non persisté) : `id`, `name`, `available` | `dto/JobDTO.java` |
+| Client Feign : `@FeignClient(name = "job-service", url = "http://localhost:8082")` | `repository/JobClient.java` |
+| Appels `findAll()` / `findById()` et gestion des favoris | `service/CandidateService.java` |
+| Favoris stockés en table séparée : `@ElementCollection Set<Long> favoriteJobs` | `entity/Candidate.java` |
+| Endpoints exposés | `controller/CandidateController.java` |
+
+### Scénario 1 – Consulter les jobs depuis Candidat
+- `GET http://localhost:8081/api/candidates/jobs` → liste des jobs (récupérée chez Job)
+- `GET http://localhost:8081/api/candidates/jobs/1` → un job par id
+
+### Scénario 2 – Jobs favoris d'un candidat
+- `POST http://localhost:8081/api/candidates/1/favorite-jobs/2` → `200 Job saved as favorite successfully.`
+  (le job est d'abord vérifié chez Job : s'il n'existe pas, Feign lève `FeignException.NotFound` → réponse 404)
+- `GET http://localhost:8081/api/candidates/1/favorite-jobs` → détails des jobs favoris, récupérés chez Job
+
+Lancement : Job (8082, MySQL) puis Candidat (8081, H2).
+
+---
