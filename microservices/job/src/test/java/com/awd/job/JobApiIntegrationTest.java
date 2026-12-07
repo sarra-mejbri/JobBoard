@@ -1,10 +1,12 @@
 package com.awd.job;
 
+import com.awd.job.producer.JobProducer;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.mock.mockito.MockBean;
 import org.springframework.http.MediaType;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.web.servlet.MockMvc;
@@ -24,7 +26,11 @@ class JobApiIntegrationTest {
     @Autowired
     private ObjectMapper mapper;
 
-    private long post(String url, String body) throws Exception {
+    /** RabbitMQ n'est pas lance pendant les tests : le producer est simule. */
+    @MockBean
+    private JobProducer jobProducer;
+
+    private long postAndGetId(String url, String body) throws Exception {
         String json = mvc.perform(post(url).contentType(MediaType.APPLICATION_JSON).content(body))
                 .andExpect(status().isCreated())
                 .andReturn().getResponse().getContentAsString();
@@ -32,11 +38,11 @@ class JobApiIntegrationTest {
     }
 
     private long category(String name) throws Exception {
-        return post("/api/categories", "{\"name\":\"" + name + "\",\"description\":\"desc\"}");
+        return postAndGetId("/api/categories", "{\"name\":\"" + name + "\",\"description\":\"desc\"}");
     }
 
     private long job(String name, boolean available, String date, long categoryId) throws Exception {
-        return post("/api/jobs", """
+        return postAndGetId("/api/jobs", """
                 {"name":"%s","description":"d","available":%s,"date":"%s","categoryId":%d}
                 """.formatted(name, available, date, categoryId));
     }
