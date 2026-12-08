@@ -173,3 +173,101 @@ comme s'il s'agissait d'une méthode Java locale.
 Lancement : Job (8082, MySQL) puis Candidat (8081, H2).
 
 ---
+## Atelier – Communication asynchrone avec RabbitMQ (Job → Candidat)
+
+Communication **asynchrone** : quand une offre est créée, Job publie un message dans RabbitMQ
+et continue sans attendre ; Candidat le consomme quand il est disponible.
+
+```
+POST /api/jobs ──> Job MS (producer) ──> RabbitMQ (jobQueue) ──> Candidat MS (consumer)
+```
+
+| Élément | Fichier |
+|---|---|
+| Dépendance `spring-boot-starter-amqp` (les deux services) | `job/pom.xml`, `candidat/pom.xml` |
+| Connexion au broker `spring.rabbitmq.*` (localhost:5672, guest/guest) | `application.properties` (job et candidat) |
+| Queue durable `jobQueue` | `candidat/.../config/RabbitMQConfig.java` |
+| Consumer : `@RabbitListener(queues = "jobQueue")` | `candidat/.../consumer/JobConsumer.java` |
+| Producer : `RabbitTemplate.convertAndSend("jobQueue", message)` | `job/.../producer/JobProducer.java` |
+| Publication après la sauvegarde MySQL dans `create()` | `job/.../service/JobService.java` |
+| Producer simulé dans les tests (`@MockBean`) : les tests tournent sans RabbitMQ | `job/src/test/.../JobApiIntegrationTest.java` |
+
+### Tests
+1. RabbitMQ démarré, console : http://localhost:15672 (guest / guest) → `jobQueue` avec 1 consumer.
+2. `POST http://localhost:8082/api/jobs`
+   `{"name":"Developpeur Java","description":"Developpement de microservices","available":true,"date":"2026-12-08","categoryId":1}`
+   → **201** ; console Job : `Notification envoyée à RabbitMQ : Nouvelle offre disponible : Developpeur Java` ;
+   console Candidat : bloc `NOUVELLE NOTIFICATION`.
+3. Asynchronisme : Candidat arrêté → nouveau POST → `jobQueue` **Ready = 1** ;
+   Candidat relancé → message consommé, **Ready = 0** (aucun message perdu).
+
+Lancement : RabbitMQ → MySQL → Eureka → Candidat → Job.
+
+---
+
+## Atelier 1 – Sécurisation de l'API Gateway avec Keycloak
+
+La Gateway (port 9000) est le point d'entrée : elle valide le token JWT **avant** de router la requête.
+
+### Configuration Keycloak (http://localhost:8080, `kc.bat start-dev`, Java 21)
+| Élément | Valeur |
+|---|---|
+| Realm | `JobBoardKeycloack` |
+| Client | `apiGateway` – Client authentication ON, Standard flow, Direct access grants, Service accounts roles |
+| Redirect URI | `http://localhost:9000/*` |
+| Rôles du client `apiGateway` | `admin`, `user` |
+| Utilisateurs | `ahmed` → `admin`, `amine` → `user` (mot de passe non temporaire) |
+
+### Côté Gateway (`ApiGatew`)
+| Élément | Fichier |
+|---|---|
+| `spring-boot-starter-webflux`, `-security`, `-security-oauth2-resource-server` | `pom.xml` |
+| `spring.security.oauth2.resourceserver.jwt.issuer-uri=http://localhost:8080/realms/JobBoardKeycloack` | `application.properties` |
+| Routes `lb://candidat` (`/candidat/**`, context-path conservé) et `lb://job` (`/jobs/**`, `stripPrefix(1)`) | `ApiGatewApplication.java` |
+| `SecurityWebFilterChain` : `/eureka/**` ouvert, le reste exige un JWT | `config/SecurityConfig.java` |
+| `ReactiveJwtAuthenticationConverter` : `resource_access.apiGateway.roles` → `ROLE_admin` / `ROLE_user` | `config/SecurityConfig.java` |
+
+Règles par rôle (l'ordre compte) :
+- `GET /candidat/**` → `user` ou `admin`
+- `POST / PUT / DELETE /candidat/**` → `admin`
+- autres routes → token valide
+
+### Tests (Postman)
+Token : `POST http://localhost:8080/realms/JobBoardKeycloack/protocol/openid-connect/token`
+(`client_credentials`, ou `password` avec `username` = ahmed / amine).
+
+| Requête | Token | Résultat |
+|---|---|---|
+| `GET http://localhost:9000/candidat/api/candidates` | aucun | **401** |
+| idem | Client Credentials (compte de service, sans rôle) | **403** |
+| idem | amine (`user`) | **200** |
+| `DELETE http://localhost:9000/candidat/api/candidates/1` | amine (`user`) | **403** |
+| idem | ahmed (`admin`) | **204** |
+
+401 = pas identifié (token absent ou invalide) ; 403 = identifié mais rôle insuffisant.
+
+---
+
+## Atelier 2 – Sécurité du microservice Candidat avec Keycloak
+
+Le même token traverse la Gateway sans être modifié : Candidat refait **sa propre vérification**
+(2e niveau de contrôle, plus fin, par méthode).
+
+| Élément | Fichier (microservice Candidat) |
+|---|---|
+| `spring-boot-starter-security`, `spring-boot-starter-oauth2-resource-server` (+ `spring-security-test`) | `pom.xml` |
+| `issuer-uri` du realm `JobBoardKeycloack` | `application.properties` |
+| `@EnableWebSecurity` + `@EnableMethodSecurity`, sessions STATELESS, Swagger / H2 / actuator ouverts | `config/SecurityConfig.java` |
+| `JwtAuthenticationConverter` : rôles `resource_access.apiGateway.roles` → `ROLE_*` | `config/SecurityConfig.java` |
+| `@PreAuthorize("hasAnyRole('user', 'admin')")` sur les GET, `@PreAuthorize("hasRole('admin')")` sur POST/PUT/DELETE | `controller/CandidateController.java` |
+| Tests exécutés avec un utilisateur simulé : `@WithMockUser(roles = "admin")` | `src/test/.../CandidatApiIntegrationTest.java` |
+
+### Tests (directement sur Candidat, port 8081)
+| Requête | Token | Résultat |
+|---|---|---|
+| `GET http://localhost:8081/candidat/api/candidates` | aucun | **401** |
+| idem | amine (`user`) | **200** |
+| `POST http://localhost:8081/candidat/api/candidates` | amine (`user`) | **403** |
+| idem | ahmed (`admin`) | **201** |
+
+Lancement : Keycloak (8080) → Eureka (8761) → Candidat (8081) → Job (8082) → ApiGatew (9000).
