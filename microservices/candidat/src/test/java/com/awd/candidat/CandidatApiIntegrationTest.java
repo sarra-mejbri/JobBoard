@@ -7,6 +7,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
+import org.springframework.security.test.context.support.WithMockUser;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.web.servlet.MockMvc;
 
@@ -16,6 +17,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @SpringBootTest
 @AutoConfigureMockMvc
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_EACH_TEST_METHOD)
+// Atelier Keycloak : les tests s'executent avec un utilisateur simule ayant le role admin
+@WithMockUser(roles = "admin")
 class CandidatApiIntegrationTest {
 
     @Autowired
@@ -29,7 +32,7 @@ class CandidatApiIntegrationTest {
              "address":{"street":"Avenue Habib Bourguiba","houseNumber":"12","zipCode":"1001"}}
             """;
 
-    private long post(String url, String body) throws Exception {
+    private long postAndGetId(String url, String body) throws Exception {
         String json = mvc.perform(post(url).contentType(MediaType.APPLICATION_JSON).content(body))
                 .andExpect(status().isCreated())
                 .andReturn().getResponse().getContentAsString();
@@ -39,7 +42,7 @@ class CandidatApiIntegrationTest {
 
     @Test
     void createCandidateWithAddressAndReadIt() throws Exception {
-        long id = post("/api/candidates", CANDIDATE_WITH_ADDRESS);
+        long id = postAndGetId("/api/candidates", CANDIDATE_WITH_ADDRESS);
 
         mvc.perform(get("/api/candidates/" + id))
                 .andExpect(status().isOk())
@@ -63,7 +66,7 @@ class CandidatApiIntegrationTest {
 
     @Test
     void duplicateEmailReturns409() throws Exception {
-        post("/api/candidates", CANDIDATE_WITH_ADDRESS);
+        postAndGetId("/api/candidates", CANDIDATE_WITH_ADDRESS);
         mvc.perform(post("/api/candidates").contentType(MediaType.APPLICATION_JSON)
                         .content("{\"firstname\":\"A\",\"lastname\":\"B\",\"email\":\"BADIA@example.com\"}"))
                 .andExpect(status().isConflict());
@@ -77,7 +80,7 @@ class CandidatApiIntegrationTest {
 
     @Test
     void updateCandidateAndAddress() throws Exception {
-        long id = post("/api/candidates", CANDIDATE_WITH_ADDRESS);
+        long id = postAndGetId("/api/candidates", CANDIDATE_WITH_ADDRESS);
         mvc.perform(put("/api/candidates/" + id).contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {"firstname":"Badia","lastname":"A.","email":"badia@example.com",
@@ -93,9 +96,9 @@ class CandidatApiIntegrationTest {
 
     @Test
     void assignUnlinkAndDeleteAddress() throws Exception {
-        long candidateId = post("/api/candidates",
+        long candidateId = postAndGetId("/api/candidates",
                 "{\"firstname\":\"Sami\",\"lastname\":\"Ben\",\"email\":\"sami@example.com\"}");
-        long addressId = post("/api/addresses",
+        long addressId = postAndGetId("/api/addresses",
                 "{\"street\":\"Rue de Rome\",\"houseNumber\":\"3\",\"zipCode\":\"1000\"}");
 
         mvc.perform(put("/api/candidates/" + candidateId + "/address/" + addressId))
@@ -103,7 +106,7 @@ class CandidatApiIntegrationTest {
                 .andExpect(jsonPath("$.address.id").value(addressId));
 
         // a second candidate cannot take the same address (one-to-one)
-        long other = post("/api/candidates",
+        long other = postAndGetId("/api/candidates",
                 "{\"firstname\":\"Lina\",\"lastname\":\"K\",\"email\":\"lina@example.com\"}");
         mvc.perform(put("/api/candidates/" + other + "/address/" + addressId))
                 .andExpect(status().isConflict());
@@ -126,7 +129,7 @@ class CandidatApiIntegrationTest {
 
     @Test
     void deletingCandidateAlsoDeletesItsAddress() throws Exception {
-        long id = post("/api/candidates", CANDIDATE_WITH_ADDRESS);
+        long id = postAndGetId("/api/candidates", CANDIDATE_WITH_ADDRESS);
         mvc.perform(delete("/api/candidates/" + id)).andExpect(status().isNoContent());
         mvc.perform(get("/api/candidates/" + id)).andExpect(status().isNotFound());
         mvc.perform(get("/api/addresses")).andExpect(jsonPath("$.length()").value(0));

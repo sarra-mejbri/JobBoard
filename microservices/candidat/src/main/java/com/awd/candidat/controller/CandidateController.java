@@ -15,6 +15,7 @@ import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ProblemDetail;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.servlet.support.ServletUriComponentsBuilder;
 
@@ -32,6 +33,7 @@ public class CandidateController {
         this.candidateService = candidateService;
     }
 
+    @PreAuthorize("hasAnyRole('user', 'admin')")
     @GetMapping
     @Operation(summary = "List all candidates")
     @ApiResponse(responseCode = "200", description = "List of candidates")
@@ -39,6 +41,7 @@ public class CandidateController {
         return candidateService.findAll();
     }
 
+    @PreAuthorize("hasAnyRole('user', 'admin')")
     @GetMapping("/{id}")
     @Operation(summary = "Get a candidate by id")
     @ApiResponse(responseCode = "200", description = "Candidate found")
@@ -48,6 +51,7 @@ public class CandidateController {
         return candidateService.findById(id);
     }
 
+    @PreAuthorize("hasRole('admin')")
     @PostMapping
     @Operation(summary = "Create a candidate", description = "The address is optional and is created together with the candidate.")
     @ApiResponse(responseCode = "201", description = "Candidate created")
@@ -62,6 +66,7 @@ public class CandidateController {
         return ResponseEntity.created(location).body(created);
     }
 
+    @PreAuthorize("hasRole('admin')")
     @PutMapping("/{id}")
     @Operation(summary = "Update a candidate",
             description = "Updates the candidate's fields. If an address is given, it updates the current address or creates one.")
@@ -77,6 +82,7 @@ public class CandidateController {
         return candidateService.update(id, request);
     }
 
+    @PreAuthorize("hasRole('admin')")
     @DeleteMapping("/{id}")
     @Operation(summary = "Delete a candidate", description = "Also deletes the candidate's address.")
     @ApiResponse(responseCode = "204", description = "Candidate deleted")
@@ -87,6 +93,7 @@ public class CandidateController {
         return ResponseEntity.noContent().build();
     }
 
+    @PreAuthorize("hasRole('admin')")
     @PutMapping("/{id}/address/{addressId}")
     @Operation(summary = "Assign an existing address to a candidate")
     @ApiResponse(responseCode = "200", description = "Address assigned")
@@ -99,6 +106,7 @@ public class CandidateController {
         return candidateService.assignAddress(id, addressId);
     }
 
+    @PreAuthorize("hasRole('admin')")
     @DeleteMapping("/{id}/address")
     @Operation(summary = "Unlink the candidate's address", description = "The address itself is kept.")
     @ApiResponse(responseCode = "200", description = "Address unlinked")
@@ -108,20 +116,24 @@ public class CandidateController {
         return candidateService.removeAddress(id);
     }
 
+    @PreAuthorize("hasAnyRole('user', 'admin')")
     @GetMapping("/jobs")
     public List<JobDTO> getAllJobs() {
         return candidateService.getJobs();
     }
+    @PreAuthorize("hasAnyRole('user', 'admin')")
     @GetMapping("/jobs/{id}")
     public JobDTO getJobById(@PathVariable("id") Long id) {
         return candidateService.getJobById(id);
     }
 
+    @PreAuthorize("hasAnyRole('user', 'admin')")
     @GetMapping("/{id}/favorite-jobs")
     public List<JobDTO> getFavoriteJobs(@PathVariable("id") Long id) {
         return candidateService.getFavoriteJobs(id);
     }
 
+    @PreAuthorize("hasRole('admin')")
     @PostMapping("/{id}/favorite-jobs/{jobId}")
     public ResponseEntity<String> saveFavoriteJob(
             @PathVariable("id") Long id,
