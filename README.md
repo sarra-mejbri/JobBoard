@@ -314,3 +314,59 @@ docker ps
 curl http://localhost:8082/candidat/api/candidates
 ```
 Résultat : conteneur `candidat1` **Up**, `curl` renvoie les 3 candidats en JSON.
+---
+
+## Atelier docker-compose – Application multi-conteneurs
+
+Un seul fichier `docker-compose.yml` (à la racine) construit les images et démarre toute l'application.
+
+| Service | Image | Port PC → conteneur |
+|---|---|---|
+| eureka-server | `sarra101/eureka:1.0` (build `microservices/eureka-server`) | 8761 → 8761 |
+| candidat | `sarra101/candidat:1.0` (build `microservices/candidat`) | 8081 → 8081 |
+| job | `sarra101/job:1.0` (build `microservices/job`) | 8082 → 8082 |
+| api-gateway | `sarra101/apigateway:1.0` (build `ApiGatew`) | 9000 → 9000 |
+| mysqldb | `mysql:8.0` (tables créées par `job_db.sql`) | 3307 → 3306 |
+| rabbitmq | `rabbitmq:3-management` | 5673 → 5672, 15673 → 15672 |
+| keycloak | `quay.io/keycloak/keycloak:26.8.2` (admin / admin) | 8090 → 8080 |
+
+Ports côté PC décalés pour MySQL (XAMPP sur 3306), RabbitMQ (service Windows sur 5672/15672)
+et Keycloak (listener Oracle sur 8080).
+
+### Modifications pour Docker
+| Élément | Fichier |
+|---|---|
+| Dockerfiles (`eclipse-temurin:17` + jar) | `microservices/eureka-server/Dockerfile`, `microservices/job/Dockerfile`, `ApiGatew/Dockerfile` |
+| Adresse d'Eureka paramétrable : `${EUREKA_URL:http://localhost:8761/eureka}` | `application.properties` de candidat, job et ApiGatew |
+
+Dans un conteneur, `localhost` désigne le conteneur lui-même : le compose passe donc les **noms de services**
+par variables d'environnement (`EUREKA_URL=http://eureka-server:8761/eureka`, `SPRING_DATASOURCE_URL=jdbc:mysql://mysqldb:3306/...`,
+`SPRING_RABBITMQ_HOST=rabbitmq`). En local hors Docker, les valeurs par défaut (`localhost`) restent utilisées.
+`depends_on` + `healthcheck` : Job attend que MySQL et RabbitMQ soient prêts.
+
+Keycloak : le token est demandé depuis le PC (`iss = http://localhost:8090/realms/JobBoardKeycloack`), mais Candidat et la Gateway
+lisent les clés publiques dans le conteneur (`jwk-set-uri = http://keycloak:8080/.../certs`).
+
+### 1. Lancer en local
+```bash
+# jars : mvn clean install -DskipTests (racine) + ApiGatew\mvnw.cmd clean install -DskipTests
+docker compose up --build
+```
+Résultat : http://localhost:8761 affiche **APIGATEW, CANDIDAT et JOB** à l'état UP.
+
+### 2. Realm Keycloak
+Export du realm local (Keycloak arrêté) : `kc.bat export --realm JobBoardKeycloack --file JobBoardKeycloack-export.json`,
+puis import dans le Keycloak du conteneur (http://localhost:8090 → Create realm → Browse).
+Le fichier exporté n'est pas versionné (il contient le secret du client).
+
+### 3. Docker Hub et KillerCoda
+```bash
+docker compose push
+```
+Sur KillerCoda (Playgrounds → Ubuntu), on utilise le même fichier **sans les lignes `build:`** (aucune image à construire)
+et sans le volume `job_db.sql` (fichier absent ; Job crée ses tables avec `SPRING_JPA_HIBERNATE_DDL_AUTO=update`) :
+```bash
+docker-compose up -d
+docker ps
+```
+Vérification : Traffic / Ports → 8761 → services enregistrés dans Eureka.
