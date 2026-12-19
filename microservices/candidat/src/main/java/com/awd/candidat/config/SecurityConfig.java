@@ -1,8 +1,8 @@
 package com.awd.candidat.config;
 
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
-import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
 import org.springframework.security.config.http.SessionCreationPolicy;
@@ -18,21 +18,34 @@ import java.util.Map;
 /**
  * Atelier Keycloak MS : Candidat refait sa propre verification du token.
  * 1er niveau : toute requete doit porter un JWT valide (sauf Swagger, H2, actuator).
- * 2e niveau : @EnableMethodSecurity + @PreAuthorize sur les methodes du controller.
+ * 2e niveau : @PreAuthorize sur les methodes du controller (voir MethodSecurityConfig).
+ *
+ * Atelier Docker : avec le profil "docker" (app.security.enabled=false), Keycloak n'est pas
+ * joignable depuis le conteneur, la securite est donc desactivee pour tester l'image seule.
  */
 @Configuration
 @EnableWebSecurity
-@EnableMethodSecurity
 public class SecurityConfig {
 
     private static final String CLIENT_ID = "apiGateway";
+
+    @Value("${app.security.enabled:true}")
+    private boolean securityEnabled;
 
     @Bean
     public SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
         http
                 .csrf(csrf -> csrf.disable())
                 .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
-                .headers(h -> h.frameOptions(f -> f.sameOrigin()))   // console H2
+                .headers(h -> h.frameOptions(f -> f.sameOrigin()));   // console H2
+
+        if (!securityEnabled) {
+            // Profil docker : toutes les requetes sont autorisees
+            http.authorizeHttpRequests(auth -> auth.anyRequest().permitAll());
+            return http.build();
+        }
+
+        http
                 .authorizeHttpRequests(auth -> auth
                         .requestMatchers("/swagger-ui/**", "/swagger-ui.html", "/v3/api-docs/**").permitAll()
                         .requestMatchers("/h2/**", "/actuator/**").permitAll()
