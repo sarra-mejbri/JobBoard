@@ -1,0 +1,119 @@
+# Atelier docker-compose : JobBoard multi-conteneurs
+# Lancement (depuis C:\JobBoard_web\backend) : docker compose up --build
+# Dans un conteneur, "localhost" = le conteneur lui-meme : on utilise les NOMS des services (eureka-server, mysqldb...)
+
+services:
+
+  eureka-server:
+    build: ./microservices/eureka-server
+    image: sarra101/eureka:1.0
+    container_name: eureka
+    ports:
+      - "8761:8761"
+
+  mysqldb:
+    image: mysql:8.0
+    container_name: mysqldb
+    restart: unless-stopped
+    environment:
+      - MYSQL_ROOT_PASSWORD=root
+      - MYSQL_DATABASE=job_db
+    ports:
+      - "3307:3306"            # 3307 cote PC : le 3306 est deja pris par XAMPP
+    volumes:
+      - ./microservices/job/database/job_db.sql:/docker-entrypoint-initdb.d/job_db.sql   # cree les tables au 1er demarrage
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-proot"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  rabbitmq:
+    image: rabbitmq:3-management
+    container_name: rabbitmq
+    ports:
+      - "5673:5672"            # 5672 / 15672 deja pris par le RabbitMQ installe sur Windows
+      - "15673:15672"
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.8.2
+    container_name: keycloak
+    restart: always
+    command: start-dev
+    environment:
+      - KC_BOOTSTRAP_ADMIN_USERNAME=admin
+      - KC_BOOTSTRAP_ADMIN_PASSWORD=admin
+      - KC_HOSTNAME_STRICT=false
+    ports:
+      - "8090:8080"            # 8090 cote PC : le 8080 est pris par le listener Oracle (TNSLSNR)
+    volumes:
+      - keycloak_data:/opt/keycloak/data      # meme version que ton Keycloak local (import du realm) ; garde le realm importe entre deux redemarrages
+
+  job:
+    build: ./microservices/job
+    image: sarra101/job:1.0
+    container_name: job
+    ports:
+      - "8082:8082"
+    depends_on:
+      eureka-server:
+        condition: service_started
+      mysqldb:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    environment:
+      - EUREKA_URL=http://eureka-server:8761/eureka
+      - SPRING_DATASOURCE_URL=jdbc:mysql://mysqldb:3306/job_db?createDatabaseIfNotExist=true&useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC
+      - SPRING_DATASOURCE_USERNAME=root
+      - SPRING_DATASOURCE_PASSWORD=root
+      - SPRING_RABBITMQ_HOST=rabbitmq
+
+  candidat:
+    build: ./microservices/candidat
+    image: sarra101/candidat:1.0
+    container_name: candidat
+    ports:
+      - "8081:8081"
+    depends_on:
+      eureka-server:
+        condition: service_started
+      rabbitmq:
+        condition: service_healthy
+      keycloak:
+        condition: service_started
+    environment:
+      - SPRING_PROFILES_ACTIVE=default       # remplace le profil "docker" du Dockerfile : Eureka, RabbitMQ et Keycloak actifs
+      - EUREKA_URL=http://eureka-server:8761/eureka
+      - SPRING_RABBITMQ_HOST=rabbitmq
+      # Donnees de demo (3 candidats)
+      - SPRING_JPA_DEFER_DATASOURCE_INITIALIZATION=true
+      - SPRING_SQL_INIT_MODE=always
+      - SPRING_SQL_INIT_DATA_LOCATIONS=classpath:data-docker.sql
+      # Token demande depuis le PC (localhost:8090) mais cles lues dans le conteneur keycloak
+      - SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_ISSUER_URI=http://localhost:8090/realms/JobBoardKeycloack
+      - SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_JWK_SET_URI=http://keycloak:8080/realms/JobBoardKeycloack/protocol/openid-connect/certs
+
+  api-gateway:
+    build: ./ApiGatew
+    image: sarra101/apigateway:1.0
+    container_name: apigateway
+    ports:
+      - "9000:9000"
+    depends_on:
+      - eureka-server
+      - keycloak
+      - candidat
+      - job
+    environment:
+      - EUREKA_URL=http://eureka-server:8761/eureka/
+      - SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_ISSUER_URI=http://localhost:8090/realms/JobBoardKeycloack
+      - SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_JWK_SET_URI=http://keycloak:8080/realms/JobBoardKeycloack/protocol/openid-connect/certs
+
+volumes:
+  keycloak_data:
