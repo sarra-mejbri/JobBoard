@@ -271,3 +271,46 @@ Le même token traverse la Gateway sans être modifié : Candidat refait **sa pr
 | idem | ahmed (`admin`) | **201** |
 
 Lancement : Keycloak (8080) → Eureka (8761) → Candidat (8081) → Job (8082) → ApiGatew (9000).
+---
+
+## Atelier Docker – Dockerisation du microservice Candidat
+
+Objectif : packager Candidat dans une image Docker, la publier sur Docker Hub
+et la lancer sur une autre machine (KillerCoda).
+
+| Élément | Fichier (microservice Candidat) |
+|---|---|
+| Image de base `eclipse-temurin:17`, `EXPOSE 8081`, profil `docker`, `ENTRYPOINT java -jar` | `Dockerfile` |
+| Profil `docker` : Eureka désactivé, listener RabbitMQ désactivé, sécurité désactivée, données de démo | `src/main/resources/application-docker.properties` |
+| Données de démo (2 adresses, 3 candidats) | `src/main/resources/data-docker.sql` |
+| Sécurité activable par `app.security.enabled` (désactivée dans le conteneur) | `config/SecurityConfig.java` |
+| `@EnableMethodSecurity` seulement si la sécurité est activée | `config/MethodSecurityConfig.java` |
+
+Pourquoi un profil `docker` : seul dans son conteneur, Candidat n'a accès ni à Eureka,
+ni à RabbitMQ, ni à Keycloak. Le profil les désactive pour que l'image démarre seule.
+
+### 1. Construire et lancer en local
+```bash
+cd microservices/candidat
+mvn clean install -DskipTests
+docker build -t candidat .
+docker run -p 8083:8081 --name candidatContainer candidat
+```
+Test : `GET http://localhost:8083/candidat/api/candidates` → **200**, 3 candidats.
+
+### 2. Publier sur Docker Hub
+```bash
+docker login
+docker tag candidat sarra101/candidat:v1.0
+docker push sarra101/candidat:v1.0
+```
+Image publique : https://hub.docker.com/r/sarra101/candidat
+
+### 3. Lancer sur une autre machine (KillerCoda, playground Ubuntu)
+```bash
+docker pull sarra101/candidat:v1.0
+docker run -d -p 8082:8081 --name candidat1 sarra101/candidat:v1.0
+docker ps
+curl http://localhost:8082/candidat/api/candidates
+```
+Résultat : conteneur `candidat1` **Up**, `curl` renvoie les 3 candidats en JSON.
